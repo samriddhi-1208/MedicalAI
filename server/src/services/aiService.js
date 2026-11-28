@@ -367,6 +367,33 @@ function universalClinicalExtractor(textStr, fileName) {
     }
   }
 
+  // Also extract key-value medicine reminder blocks (e.g. "Medicine name  DEMO-MED-PLACEHOLDER ... Reminder time  11:30 AM")
+  const kvMedMatch = text.match(/Medicine\s*name\s*[:\-]?\s*([^\r\n(]+)/i);
+  if (kvMedMatch) {
+    const medName = kvMedMatch[1].trim();
+    if (medName && !medications.some(m => (m.medicineName || m.name || '').toLowerCase() === medName.toLowerCase())) {
+      const kvTimeMatch = text.match(/Reminder\s*time\s*[:\-]?\s*(\d{1,2}:\d{2}\s*(?:AM|PM))/i);
+      const kvDoseMatch = text.match(/\bDose\s*[:\-]?\s*([^\r\n—\-]+)/i);
+      const timeStr = kvTimeMatch ? kvTimeMatch[1].trim() : '08:00 AM';
+      const doseStr = kvDoseMatch ? kvDoseMatch[1].trim() : '1 dose';
+      medications.push({
+        name: medName,
+        medicineName: medName,
+        strength: doseStr,
+        dose: doseStr,
+        quantity: doseStr,
+        frequency: 'Once daily',
+        timing: timeStr,
+        mealRelation: 'As directed',
+        mealType: 'Scheduled',
+        delayMinutes: 0,
+        duration: 'Ongoing',
+        durationDays: 30,
+        specialInstructions: `Extracted from Medicine Reminder entry (${timeStr})`
+      });
+    }
+  }
+
   const hasData = labResults.length > 0 || vitals.length > 0 || medications.length > 0;
 
   const clinicalSummary = hasData
