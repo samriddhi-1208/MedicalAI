@@ -344,7 +344,7 @@ function universalClinicalExtractor(textStr, fileName) {
   // Also extract structured medication reminder / schedule rows (e.g. "Morning  Sample Medicine A  8:00 AM")
   const reminderRowRegex = /\b(Morning|Afternoon|Evening|Night|Bedtime)\b[\s|:-]+([A-Za-z][A-Za-z0-9\s\-]{2,40}?)\s+(\d{1,2}:\d{2}\s*(?:AM|PM))/gi;
   let rowMatch;
-  while ((rowMatch = reminderRowRegex.exec(rawText)) !== null) {
+  while ((rowMatch = reminderRowRegex.exec(text)) !== null) {
     const slot = rowMatch[1];
     const medName = rowMatch[2].trim();
     const timeStr = rowMatch[3].trim();
