@@ -124,6 +124,63 @@ export const HealthDataProvider = ({ children }) => {
     }
   };
 
+  // Real-time medication reminder scheduler: checks every 15s and fires toast + browser Notification at the user's scheduled time
+  useEffect(() => {
+    if (!medicines || medicines.length === 0) return;
+
+    const parseTimeToMinutes = (raw) => {
+      if (!raw) return null;
+      const str = String(raw).trim().toUpperCase();
+      const match12 = str.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/);
+      if (match12) {
+        let h = parseInt(match12[1], 10);
+        const m = parseInt(match12[2], 10);
+        const period = match12[3];
+        if (period === 'PM' && h !== 12) h += 12;
+        if (period === 'AM' && h === 12) h = 0;
+        return h * 60 + m;
+      }
+      const match24 = str.match(/^(\d{1,2}):(\d{2})$/);
+      if (match24) {
+        return parseInt(match24[1], 10) * 60 + parseInt(match24[2], 10);
+      }
+      return null;
+    };
+
+    const checkReminders = () => {
+      const now = new Date();
+      const nowMinutes = now.getHours() * 60 + now.getMinutes();
+      const todayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+
+      medicines.forEach((med) => {
+        if (med.isPaused || med.taken) return;
+        const schedStr = med.scheduledTime || med.time || '';
+        const schedMinutes = parseTimeToMinutes(schedStr);
+        if (schedMinutes === null || schedMinutes !== nowMinutes) return;
+
+        const firedKey = `medguardian_reminded_${med.id || med._id}_${todayKey}_${schedMinutes}`;
+        if (localStorage.getItem(firedKey)) return;
+        localStorage.setItem(firedKey, '1');
+
+        const medName = med.name || med.medicineName || 'Medication';
+        const doseStr = med.dose || med.dosage || '1 dose';
+        toast(`⏰ Medication Reminder: Time to take ${medName} (${doseStr})`, { duration: 10000 });
+
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+          try {
+            new Notification('MedGuardian AI — Medication Reminder', {
+              body: `Time to take ${medName} (${doseStr}) — scheduled for ${schedStr}`
+            });
+          } catch (_) {}
+        }
+      });
+    };
+
+    checkReminders();
+    const timer = setInterval(checkReminders, 15000);
+    return () => clearInterval(timer);
+  }, [medicines]);
+
   // Listen to Firebase Auth state changes for session persistence & automatic token refresh
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
