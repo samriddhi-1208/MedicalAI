@@ -166,6 +166,29 @@ export const HealthDataProvider = ({ children }) => {
         const doseStr = med.dose || med.dosage || '1 dose';
         toast(`⏰ Medication Reminder: Time to take ${medName} (${doseStr})`, { duration: 10000 });
 
+        // Play a gentle two-note chime using Web Audio API
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            const playNote = (freq, startOffset, duration) => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = 'sine';
+              osc.frequency.setValueAtTime(freq, ctx.currentTime + startOffset);
+              gain.gain.setValueAtTime(0.001, ctx.currentTime + startOffset);
+              gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + startOffset + 0.03);
+              gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + duration);
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.start(ctx.currentTime + startOffset);
+              osc.stop(ctx.currentTime + startOffset + duration);
+            };
+            playNote(587.33, 0, 0.25);     // D5
+            playNote(880.0, 0.18, 0.35);   // A5
+          }
+        } catch (_) {}
+
         setNotifications((prev) => [
           {
             id: `rem-${med.id || med._id}-${Date.now()}`,
