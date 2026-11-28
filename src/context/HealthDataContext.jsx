@@ -166,6 +166,18 @@ export const HealthDataProvider = ({ children }) => {
         const doseStr = med.dose || med.dosage || '1 dose';
         toast(`⏰ Medication Reminder: Time to take ${medName} (${doseStr})`, { duration: 10000 });
 
+        setNotifications((prev) => [
+          {
+            id: `rem-${med.id || med._id}-${Date.now()}`,
+            title: `Medication Reminder: ${medName}`,
+            message: `Time to take ${doseStr} (scheduled for ${schedStr})`,
+            type: 'reminder',
+            read: false,
+            timestamp: new Date().toISOString()
+          },
+          ...(Array.isArray(prev) ? prev : [])
+        ]);
+
         if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
           try {
             new Notification('MedGuardian AI — Medication Reminder', {
