@@ -47,14 +47,16 @@ const hasCredentials = (cfg) =>
   Boolean(cfg.user) && !PLACEHOLDER_PASSWORDS.has(cfg.pass.toLowerCase());
 
 /** 'real' | 'mock' | 'unconfigured' — see header comment. */
+const hasResend = () => Boolean((process.env.RESEND_API_KEY || '').trim());
+
 const getDeliveryMode = () => {
   const cfg = readConfig();
   if (isProduction()) {
     // Mock mode is never allowed in production: a missing config must surface as an error.
-    return hasCredentials(cfg) ? 'real' : 'unconfigured';
+    return (hasResend() || hasCredentials(cfg)) ? 'real' : 'unconfigured';
   }
   if (process.env.SMTP_MOCK_MODE === 'true') return 'mock';
-  return hasCredentials(cfg) ? 'real' : 'mock';
+  return (hasResend() || hasCredentials(cfg)) ? 'real' : 'mock';
 };
 
 const getMockReason = () =>
@@ -233,6 +235,38 @@ const sendEmail = async ({ to, subject, text, html }) => {
   if (mode === 'mock') {
     console.log(`[EMAIL SERVICE MOCK] Simulated only — NOT sent — to ${maskEmail(target)} (reason: ${getMockReason()})`);
     return { success: true, sent: false, mock: true, mockReason: getMockReason(), redirected };
+  }
+
+  // Prefer Resend HTTPS API when RESEND_API_KEY is set (bypasses Render Free tier SMTP port blocks)
+  if (hasResend()) {
+    try {
+      const cfg = readConfig();
+      const fromAddr = (process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev').trim();
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${process.env.RESEND_API_KEY.trim()}`
+        },
+        body: JSON.stringify({
+          from: `${cfg.fromName} <${fromAddr}>`,
+          to: [target],
+          subject: String(finalSubject || '').replace(/[\r\n]+/g, ' '),
+          text: finalText,
+          html: finalHtml || finalText
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.id) {
+        console.log(`[EMAIL SERVICE] Email accepted by Resend HTTPS API for ${maskEmail(target)} (id: ${data.id})`);
+        return { success: true, sent: true, mock: false, messageId: data.id, redirected };
+      }
+      console.error(`[EMAIL SERVICE ERROR] Resend API rejected email to ${maskEmail(target)} (status: ${res.status})`);
+      return { success: false, sent: false, mock: false, code: 'HTTPS_SEND_FAILED', error: 'The email could not be sent.' };
+    } catch (_) {
+      console.error(`[EMAIL SERVICE ERROR] HTTPS_CONNECTION_FAILED while sending to ${maskEmail(target)}`);
+      return { success: false, sent: false, mock: false, code: 'SMTP_CONNECTION_FAILED', error: 'Could not connect to the email service.' };
+    }
   }
 
   try {
