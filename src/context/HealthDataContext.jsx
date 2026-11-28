@@ -583,6 +583,127 @@ export const HealthDataProvider = ({ children }) => {
     }
   };
 
+  const loginWithGoogle = async () => {
+    if (!isFirebaseConfigured || !auth || !googleProvider) {
+      toast.error('Google Sign-In is not configured.');
+      return { success: false, error: 'Firebase is not configured.' };
+    }
+    setLoadingData(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const fbUser = cred.user;
+      setFirebaseUser(fbUser);
+      const idToken = await fbUser.getIdToken();
+      setToken(idToken);
+      localStorage.setItem('medguardian_jwt_token', idToken);
+
+      const sessionRes = await fetch(`${API_BASE}/auth/firebase/session`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        }
+      }).catch(() => null);
+      const sessionData = sessionRes ? await safeParseJson(sessionRes) : null;
+      const rawUser = sessionData?.user || sessionData || {
+        email: fbUser.email,
+        name: fbUser.displayName
+      };
+      const userEmail = rawUser.email || fbUser.email || '';
+      const emailPrefix = userEmail.split('@')[0] || '';
+      const fallbackName = emailPrefix ? emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1) : 'User';
+      const rawName = rawUser.name || rawUser.full_name || fbUser.displayName || '';
+      const finalName = (rawName && rawName.toLowerCase() !== 'patient') ? rawName : fallbackName;
+
+      const newProf = {
+        id: rawUser.id || rawUser._id,
+        name: finalName,
+        email: userEmail,
+        phone: rawUser.phone || '',
+        gender: rawUser.gender || 'Not Specified',
+        height: rawUser.height || '',
+        weight: rawUser.weight || '',
+        bloodGroup: rawUser.blood_group || 'Not Known',
+        primaryPhysician: rawUser.primary_physician || '',
+        country: rawUser.country || 'India',
+        profileCompleted: rawUser.profile_completed ?? false
+      };
+      setUserProfile(newProf);
+      localStorage.setItem('medguardian_user_profile', JSON.stringify(newProf));
+      toast.success(`Welcome, ${newProf.name}!`);
+      return { success: true, user: newProf, profileCompleted: newProf.profileCompleted };
+    } catch (err) {
+      const code = err?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return { success: false, cancelled: true };
+      }
+      const errMsg = code === 'auth/account-exists-with-different-credential'
+        ? 'An account already exists with this email using a different sign-in method.'
+        : 'Google Sign-In failed. Please try again.';
+      toast.error(errMsg);
+      return { success: false, error: errMsg };
+    } finally {
+      setLoadingData(false);
+    }
+  };
+
+  const resetPassword = async (email) => {
+    if (!isFirebaseConfigured || !auth) {
+      toast.error('Password reset requires Firebase Authentication to be configured.');
+      return { success: false, error: 'Firebase is not configured.' };
+    }
+    try {
+      await sendPasswordResetEmail(auth, (email || '').trim());
+      toast.success('✓ Password reset email sent! Check your inbox.');
+      return { success: true };
+    } catch (err) {
+      const code = err?.code || '';
+      if (code === 'auth/user-not-found') {
+        toast.success('✓ If an account exists for that email, a reset link has been sent.');
+        return { success: true };
+      }
+      const errMsg = code === 'auth/invalid-email'
+        ? 'Please enter a valid email address.'
+        : 'Could not send password reset email. Please try again.';
+      toast.error(errMsg);
+      return { success: false, error: errMsg };
+    }
+  };
+
+  const resendVerificationEmail = async () => {
+    if (!isFirebaseConfigured || !auth || !auth.currentUser) {
+      toast.error('Please sign in first to resend the verification email.');
+      return { success: false, error: 'Not signed in.' };
+    }
+    try {
+      await sendEmailVerification(auth.currentUser);
+      toast.success('Verification email sent! Please check your inbox.');
+      return { success: true };
+    } catch (err) {
+      const errMsg = err?.code === 'auth/too-many-requests'
+        ? 'Please wait a moment before requesting another verification email.'
+        : 'Could not send verification email. Please try again.';
+      toast.error(errMsg);
+      return { success: false, error: errMsg };
+    }
+  };
+
+  const refreshEmailVerification = async () => {
+    if (!isFirebaseConfigured || !auth || !auth.currentUser) {
+      return { verified: false };
+    }
+    await auth.currentUser.reload();
+    const updated = auth.currentUser;
+    setFirebaseUser(updated);
+    if (updated.emailVerified) {
+      const idToken = await updated.getIdToken(true);
+      setToken(idToken);
+      localStorage.setItem('medguardian_jwt_token', idToken);
+      return { verified: true };
+    }
+    return { verified: false };
+  };
+
   const verifyOtp = async (email, otp) => {
     setLoadingData(true);
     try {
