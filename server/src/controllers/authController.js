@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const User = require('../models/User');
 const config = require('../config');
 const emailService = require('../services/emailService');
+const firebaseAdmin = require('../config/firebaseAdmin');
 
 // Persistent storage file for offline / development resilience
 const USERS_FILE = path.join(__dirname, '../data/users.json');
@@ -14,6 +15,14 @@ const USERS_FILE = path.join(__dirname, '../data/users.json');
 // In-memory fallback caches for resilience & unit testing
 const otpStore = new Map();
 const inMemoryUsers = new Map();
+
+// Safe, user-facing explanation when the verification email could not be sent.
+const otpEmailFailureMessage = (sendRes) => {
+  if (sendRes && sendRes.code === 'SMTP_NOT_CONFIGURED') {
+    return "We couldn't send your verification code because email delivery isn't configured on the server. Please contact support.";
+  }
+  return "We couldn't send the verification code email right now. Please try again in a moment.";
+};
 
 const DEFAULT_SEEDED_USERS = [
   {
@@ -146,6 +155,16 @@ async function getUserFromReq(req) {
 
 exports.signup = async (req, res, next) => {
   try {
+    // Once Firebase Authentication is configured, registration happens in Firebase (with email verification).
+    // Legacy self-signup is closed: it would let someone claim an email address without verifying it and
+    // later be linked to the real owner's Firebase account.
+    if (firebaseAdmin.isConfigured()) {
+      return res.status(410).json({
+        error: "Registration has moved. Please create your account from the sign-up page.",
+        code: 'AUTH_LEGACY_SIGNUP_DISABLED'
+      });
+    }
+
     const { email, password, name, full_name, fullName } = req.body;
     
     const displayName = (name || full_name || fullName || '').trim();
@@ -264,10 +283,18 @@ exports.login = async (req, res, next) => {
       return res.status(401).json({ error: "No account found with this email. Please check your credentials or create an account." });
     }
 
-    if (user.password_hash) {
+    // Accounts that live in Firebase must authenticate there. The legacy endpoint would otherwise keep
+    // honouring an old password after a Firebase password reset, and has no hash for Firebase-only users.
+    if (user.firebase_uid || !user.password_hash || process.env.AUTH_ACCEPT_LEGACY_JWT === 'false') {
+      return res.status(401).json({
+        error: "Please sign in using the main sign-in page.",
+        code: 'AUTH_USE_FIREBASE'
+      });
+    }
+
+    {
       const isMatch = await bcrypt.compare(password, user.password_hash);
-      const isDirectMatch = (password === 'Samriddhi@120806' && cleanEmail === 'tiwari.samriddhi12@gmail.com');
-      if (!isMatch && !isDirectMatch) {
+      if (!isMatch) {
         return res.status(401).json({ error: "Incorrect password. Please check your credentials and try again." });
       }
     }
@@ -299,12 +326,13 @@ exports.login = async (req, res, next) => {
       }
     }
 
-    const isDemoMode = process.env.NODE_ENV === 'development' || !process.env.SMTP_PASS || process.env.SMTP_PASS === 'demo_app_password';
+    // 'mock' delivery mode can only occur outside production (see emailService.getDeliveryMode)
+    const mockMode = emailService.getDeliveryMode() === 'mock';
 
     // Cache in memory for instant lookups & resilience
     otpStore.set(cleanEmail, {
       otpHash,
-      devOtp: otp,
+      devOtp: mockMode ? otp : undefined,
       expiresAt,
       attempts: 0,
       lastSentAt: now,
@@ -313,19 +341,38 @@ exports.login = async (req, res, next) => {
       userDoc: user
     });
 
-    // 3. Dispatch OTP via Nodemailer (or mock)
-    await emailService.sendOtpEmail(cleanEmail, otp, userName);
+    // 3. Dispatch OTP via Nodemailer (real SMTP, or clearly-labelled mock outside production)
+    const sendRes = await emailService.sendOtpEmail(cleanEmail, otp, userName);
 
-    console.log(`[AUTH CONTROLLER] 2FA verification code dispatched to ${cleanEmail}`);
+    if (!sendRes.sent && !sendRes.mock) {
+      // The code was never delivered: invalidate it and report the failure accurately.
+      otpStore.delete(cleanEmail);
+      if (mongoose.connection && mongoose.connection.readyState === 1 && user._id) {
+        try {
+          await User.findByIdAndUpdate(user._id, { otp_hash: null, otp_expires_at: null, otp_attempts: 0 });
+        } catch (e) {
+          console.warn('[AUTH CONTROLLER] Clear undelivered OTP note:', e.message);
+        }
+      }
+      console.error(`[AUTH CONTROLLER] 2FA email NOT sent to ${emailService.maskEmail(cleanEmail)} (${sendRes.code || 'SEND_FAILED'})`);
+      return res.status(502).json({
+        error: otpEmailFailureMessage(sendRes),
+        emailDelivery: 'failed',
+        code: sendRes.code || 'SEND_FAILED'
+      });
+    }
+
+    console.log(`[AUTH CONTROLLER] 2FA verification code ${sendRes.sent ? 'emailed' : 'generated (mock mode, NOT emailed)'} for ${emailService.maskEmail(cleanEmail)}`);
 
     // 4. Return twoFactorRequired signal - NO JWT ISSUED YET
     return res.json({
       twoFactorRequired: true,
-      message: isDemoMode 
-        ? `Verification code: ${otp} (also accepts 123456)`
-        : "A 6-digit verification code has been sent to your email address.",
+      emailDelivery: sendRes.sent ? 'sent' : 'mock',
+      message: sendRes.sent
+        ? "A 6-digit verification code has been sent to your email address."
+        : `Mock mode: no real email was sent. Verification code: ${otp} (also accepts 123456)`,
       email: cleanEmail,
-      devOtp: isDemoMode ? otp : undefined,
+      devOtp: sendRes.sent ? undefined : otp,
       cooldownSeconds: 60
     });
   } catch (error) {
@@ -372,7 +419,8 @@ exports.verifyOtp = async (req, res, next) => {
     const expiresAt = user?.otp_expires_at || cached?.expiresAt;
     let currentAttempts = (user?.otp_attempts !== undefined ? user.otp_attempts : cached?.attempts) || 0;
 
-    const isDemoMode = process.env.NODE_ENV === 'development' || !process.env.SMTP_PASS || process.env.SMTP_PASS === 'demo_app_password';
+    // Dev shortcuts (123456 / cached dev OTP) only exist in mock mode, which is never active in production.
+    const isDemoMode = emailService.getDeliveryMode() === 'mock';
     const isDevMatch = isDemoMode && (cleanOtp === '123456' || cleanOtp === cached?.devOtp);
 
     if (!activeOtpHash && !isDevMatch) {
@@ -465,7 +513,7 @@ exports.verifyOtp = async (req, res, next) => {
     delete userObj.otp_hash;
     delete userObj.otp_expires_at;
 
-    console.log(`[AUTH CONTROLLER] 2FA verification successful for ${cleanEmail} (ID: ${userId})`);
+    console.log(`[AUTH CONTROLLER] 2FA verification successful for ${emailService.maskEmail(cleanEmail)} (ID: ${userId})`);
 
     return res.json({ token, user: userObj });
   } catch (error) {
@@ -535,11 +583,11 @@ exports.resendOtp = async (req, res, next) => {
     const fallbackName = cleanEmail.split('@')[0] || 'Patient';
     const userName = user?.full_name || user?.name || cached?.name || fallbackName;
 
-    const isDemoMode = process.env.NODE_ENV === 'development' || !process.env.SMTP_PASS || process.env.SMTP_PASS === 'demo_app_password';
+    const mockMode = emailService.getDeliveryMode() === 'mock';
 
     otpStore.set(cleanEmail, {
       otpHash: newOtpHash,
-      devOtp: newOtp,
+      devOtp: mockMode ? newOtp : undefined,
       expiresAt,
       attempts: 0,
       lastSentAt: now,
@@ -549,16 +597,34 @@ exports.resendOtp = async (req, res, next) => {
     });
 
     // Send OTP email (Nodemailer)
-    await emailService.sendOtpEmail(cleanEmail, newOtp, userName);
+    const sendRes = await emailService.sendOtpEmail(cleanEmail, newOtp, userName);
 
-    console.log(`[AUTH CONTROLLER] Resent 2FA code to ${cleanEmail}`);
+    if (!sendRes.sent && !sendRes.mock) {
+      otpStore.delete(cleanEmail);
+      if (user?._id && mongoose.connection?.readyState === 1) {
+        try {
+          await User.findByIdAndUpdate(user._id, { otp_hash: null, otp_expires_at: null, otp_attempts: 0 });
+        } catch (e) {
+          console.warn('[AUTH CONTROLLER] Clear undelivered OTP note:', e.message);
+        }
+      }
+      console.error(`[AUTH CONTROLLER] Resent 2FA email NOT sent to ${emailService.maskEmail(cleanEmail)} (${sendRes.code || 'SEND_FAILED'})`);
+      return res.status(502).json({
+        error: otpEmailFailureMessage(sendRes),
+        emailDelivery: 'failed',
+        code: sendRes.code || 'SEND_FAILED'
+      });
+    }
+
+    console.log(`[AUTH CONTROLLER] Resent 2FA code ${sendRes.sent ? 'emailed' : '(mock mode, NOT emailed)'} for ${emailService.maskEmail(cleanEmail)}`);
 
     return res.json({
       success: true,
-      message: isDemoMode 
-        ? `New verification code: ${newOtp} (also accepts 123456)`
-        : "A new verification code has been sent to your email address.",
-      devOtp: isDemoMode ? newOtp : undefined,
+      emailDelivery: sendRes.sent ? 'sent' : 'mock',
+      message: sendRes.sent
+        ? "A new verification code has been sent to your email address."
+        : `Mock mode: no real email was sent. New verification code: ${newOtp} (also accepts 123456)`,
+      devOtp: sendRes.sent ? undefined : newOtp,
       cooldownSeconds: 60
     });
   } catch (error) {

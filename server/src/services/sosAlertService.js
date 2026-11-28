@@ -1,5 +1,7 @@
 const emailService = require('./emailService');
 
+const esc = emailService.escapeHtml;
+
 exports.dispatchSOSAlert = async (user, contacts, sosPayload = {}) => {
   const safeContacts = Array.isArray(contacts) ? contacts : [];
   const contactsListText = safeContacts
@@ -49,18 +51,21 @@ MedGuardian AI Automated Safety System
 ============================================================
   `.trim();
 
-  console.log('\n================ [DISPATCHED EMAIL ALERT VIA NODEMAILER] ================');
-  console.log(alertText);
-  console.log('=========================================================================\n');
+  // NOTE: the alert body (patient name, location, contacts) is intentionally NOT logged — it is sensitive personal data.
+  console.log(`[SOS ALERT SERVICE] Dispatching emergency email to ${safeContacts.length} contact(s) (delivery mode: ${emailService.getDeliveryMode()})`);
 
   // Dispatch notifications via existing emailService
   const results = [];
-  let successfulCount = 0;
+  let sentCount = 0;
+  let mockCount = 0;
   let failedCount = 0;
 
   for (const contact of safeContacts) {
-    const targetEmail = contact.email || user?.email;
-    const subject = `🚨 EMERGENCY ALERT: ${patientName} needs emergency assistance`;
+    // Only the contact's own email address is used. Falling back to the patient's address would
+    // report "contact notified" while the contact never received anything.
+    const targetEmail = (contact.email || '').trim();
+    const contactId = contact.id || contact._id;
+    const subject = `🚨 EMERGENCY ALERT: ${String(patientName).replace(/[\r\n]+/g, ' ')} needs emergency assistance`;
 
     const html = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 2px solid #C94B55; border-radius: 16px; background-color: #FFFFFF;">
@@ -74,21 +79,21 @@ MedGuardian AI Automated Safety System
 
         <div style="background-color: #FEF2F2; border: 1px solid #FCA5A5; border-radius: 12px; padding: 16px; margin-bottom: 20px;">
           <p style="color: #991B1B; font-size: 14px; font-weight: 700; margin: 0 0 8px 0;">
-            Immediate attention requested for: <strong>${patientName}</strong>
+            Immediate attention requested for: <strong>${esc(patientName)}</strong>
           </p>
           <p style="color: #7F1D1D; font-size: 13px; margin: 0; line-height: 1.5;">
-            ${alertNotes}
+            ${esc(alertNotes)}
           </p>
         </div>
 
         <div style="background-color: #F8FAFC; border-radius: 12px; padding: 16px; margin-bottom: 20px; font-size: 13px; color: #334155; line-height: 1.6;">
-          <div style="margin-bottom: 8px;"><strong>Recipient Contact:</strong> ${contact.name} (${contact.relation || 'Emergency Contact'}) - ${contact.phone}</div>
-          <div style="margin-bottom: 8px;"><strong>Date & Time:</strong> ${timestamp}</div>
-          <div style="margin-bottom: 8px;"><strong>Location Information:</strong> ${locationText.replace(/\n/g, '<br/>')}</div>
+          <div style="margin-bottom: 8px;"><strong>Recipient Contact:</strong> ${esc(contact.name)} (${esc(contact.relation || 'Emergency Contact')}) - ${esc(contact.phone)}</div>
+          <div style="margin-bottom: 8px;"><strong>Date & Time:</strong> ${esc(timestamp)}</div>
+          <div style="margin-bottom: 8px;"><strong>Location Information:</strong> ${esc(locationText).replace(/\n/g, '<br/>')}</div>
         </div>
 
         <div style="text-align: center; margin-bottom: 20px;">
-          <a href="${sosPayload.latitude ? `https://maps.google.com/?q=${sosPayload.latitude},${sosPayload.longitude}` : 'tel:' + (user?.phone || '108')}" 
+          <a href="${sosPayload.latitude ? `https://maps.google.com/?q=${encodeURIComponent(sosPayload.latitude)},${encodeURIComponent(sosPayload.longitude)}` : 'tel:' + encodeURIComponent(user?.phone || '108')}" 
              style="display: inline-block; background-color: #54816C; color: #FFFFFF; font-weight: 700; font-size: 14px; padding: 12px 24px; border-radius: 10px; text-decoration: none;">
             ${sosPayload.latitude ? '📍 View Location on Google Maps' : '📞 Contact Patient Directly'}
           </a>
@@ -100,37 +105,45 @@ MedGuardian AI Automated Safety System
       </div>
     `;
 
-    if (targetEmail) {
-      try {
-        const sendRes = await emailService.sendEmail({
-          to: targetEmail,
-          subject,
-          text: alertText,
-          html
-        });
-        if (sendRes && sendRes.success) {
-          successfulCount++;
-          results.push({ contactId: contact.id || contact._id, contactName: contact.name, success: true, targetEmail });
-        } else {
-          failedCount++;
-          results.push({ contactId: contact.id || contact._id, contactName: contact.name, success: false, error: sendRes?.error || 'Send failed' });
-        }
-      } catch (err) {
+    if (!targetEmail) {
+      failedCount++;
+      results.push({ contactId, contactName: contact.name, success: false, sent: false, mock: false, code: 'NO_CONTACT_EMAIL', error: 'No email address is saved for this contact.' });
+      continue;
+    }
+
+    try {
+      const sendRes = await emailService.sendEmail({ to: targetEmail, subject, text: alertText, html });
+      if (sendRes && sendRes.sent) {
+        sentCount++;
+        results.push({ contactId, contactName: contact.name, success: true, sent: true, mock: false });
+      } else if (sendRes && sendRes.mock) {
+        // Simulated only — never counted as a real notification.
+        mockCount++;
+        results.push({ contactId, contactName: contact.name, success: true, sent: false, mock: true });
+      } else {
         failedCount++;
-        results.push({ contactId: contact.id || contact._id, contactName: contact.name, success: false, error: err.message });
+        results.push({ contactId, contactName: contact.name, success: false, sent: false, mock: false, code: sendRes?.code || 'SEND_FAILED', error: sendRes?.error || 'The email could not be sent.' });
       }
-    } else {
-      successfulCount++;
-      results.push({ contactId: contact.id || contact._id, contactName: contact.name, success: true, method: 'SMS/Phone Logged' });
+    } catch (err) {
+      failedCount++;
+      results.push({ contactId, contactName: contact.name, success: false, sent: false, mock: false, code: 'SEND_FAILED', error: 'The email could not be sent.' });
     }
   }
 
-  const allSuccess = failedCount === 0 && (safeContacts.length === 0 || successfulCount > 0);
+  let delivery;
+  if (safeContacts.length === 0) delivery = 'none';
+  else if (failedCount === 0 && mockCount === 0) delivery = 'sent';
+  else if (failedCount === 0 && sentCount === 0) delivery = 'mock';
+  else if (sentCount === 0 && mockCount === 0) delivery = 'failed';
+  else delivery = 'partial';
 
   return {
-    success: allSuccess,
+    success: delivery === 'sent' || delivery === 'mock',
+    delivery,
     timestamp: new Date().toISOString(),
-    contactsNotified: successfulCount,
+    // contactsNotified counts ONLY emails actually accepted by the SMTP server (never mock/simulated).
+    contactsNotified: sentCount,
+    mockCount,
     failedCount,
     results
   };

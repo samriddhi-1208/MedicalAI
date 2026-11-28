@@ -30,3 +30,8 @@ lerna-debug.log*
 *.njsproj
 *.sln
 *.sw?
+
+# Firebase service account keys - NEVER commit
+service-account*.json
+*firebase-adminsdk*.json
+*serviceAccount*.json

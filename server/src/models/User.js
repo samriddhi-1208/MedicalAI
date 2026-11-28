@@ -3,7 +3,12 @@ const mongoose = require('mongoose');
 const userSchema = new mongoose.Schema(
   {
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    password_hash: { type: String, required: true },
+    // Firebase Authentication UID. Sparse+unique: legacy users have none until migrated/linked.
+    firebase_uid: { type: String, unique: true, sparse: true, index: true, default: undefined },
+    auth_provider: { type: String, default: 'password' },
+    email_verified: { type: Boolean, default: false },
+    // Legacy bcrypt hash. Not required: Firebase users authenticate with Firebase, not this field.
+    password_hash: { type: String, default: '' },
     full_name: { type: String, required: true, default: '' },
     phone: { type: String, default: '' },
     date_of_birth: { type: String, default: '' },

@@ -2,14 +2,16 @@
 import { useNavigate, Link } from 'react-router-dom';
 import { Activity, ArrowRight, Mail, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { useHealthData } from '../context/HealthDataContext';
 
 export const ForgotPasswordPage = () => {
   const navigate = useNavigate();
+  const { resetPassword } = useHealthData();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
-  const handleReset = (e) => {
+  const handleReset = async (e) => {
     e.preventDefault();
     if (!email || !email.includes('@')) {
       toast.error("Please enter a valid registered email address.");
@@ -17,11 +19,14 @@ export const ForgotPasswordPage = () => {
     }
 
     setLoading(true);
-    setTimeout(() => {
+    try {
+      const res = await resetPassword(email);
+      if (res && res.success) {
+        setSubmitted(true);
+      }
+    } finally {
       setLoading(false);
-      setSubmitted(true);
-      toast.success("✓ Password recovery email sent!");
-    }, 650);
+    }
   };
 
   return (

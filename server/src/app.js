@@ -8,6 +8,7 @@ const medicinesRoutes = require('./routes/medicinesRoutes');
 const sosRoutes = require('./routes/sosRoutes');
 const hospitalsRoutes = require('./routes/hospitalsRoutes');
 const vitalsRoutes = require('./routes/vitalsRoutes');
+const emailRoutes = require('./routes/emailRoutes');
 const errorHandler = require('./middlewares/errorHandler');
 
 const app = express();
@@ -34,6 +35,7 @@ app.use('/api/sos', sosRoutes);
 app.use('/api/emergency', sosRoutes);
 app.use('/api/hospitals', hospitalsRoutes);
 app.use('/api/vitals', vitalsRoutes);
+app.use('/api/email', emailRoutes);
 
 // Fallback API Routes (without /api prefix for 100% endpoint resilience)
 app.use('/auth', authRoutes);

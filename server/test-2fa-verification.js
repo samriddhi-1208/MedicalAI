@@ -3,6 +3,10 @@
  * Tests 100% of 2FA requirements and security constraints
  */
 
+// The OTP capture hook (emailService.__lastDispatchedOtp) only exists when NODE_ENV === 'test'.
+process.env.NODE_ENV = 'test';
+// Force mock email delivery so this suite never sends real email, regardless of server/.env.
+process.env.SMTP_MOCK_MODE = 'true';
 const http = require('http');
 const app = require('./src/app');
 const emailService = require('./src/services/emailService');

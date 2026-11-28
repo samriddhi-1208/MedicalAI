@@ -1,5 +1,16 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInWithPopup,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  updateProfile as updateFirebaseProfile,
+  signOut
+} from 'firebase/auth';
+import { auth, googleProvider, isFirebaseConfigured } from '../firebase/firebaseConfig';
 
 const HealthDataContext = createContext(null);
 
@@ -30,6 +41,8 @@ function isTakenToday(lastTakenAt) {
 
 export const HealthDataProvider = ({ children }) => {
   const [token, setToken] = useState(() => localStorage.getItem('medguardian_jwt_token') || null);
+  const [firebaseUser, setFirebaseUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(() => isFirebaseConfigured);
   const [userProfile, setUserProfile] = useState(() => {
     try {
       const saved = localStorage.getItem('medguardian_user_profile');
@@ -110,6 +123,42 @@ export const HealthDataProvider = ({ children }) => {
       return null;
     }
   };
+
+  // Listen to Firebase Auth state changes for session persistence & automatic token refresh
+  useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthLoading(false);
+      return;
+    }
+
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      setFirebaseUser(fbUser);
+      if (fbUser) {
+        try {
+          const idToken = await fbUser.getIdToken();
+          setToken(idToken);
+          localStorage.setItem('medguardian_jwt_token', idToken);
+          if (fbUser.emailVerified) {
+            await fetch(`${API_BASE}/auth/firebase/session`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`
+              }
+            }).catch(() => null);
+          }
+        } catch (err) {
+          console.warn('[AUTH] Could not refresh Firebase ID token:', err?.code || err?.message);
+        }
+      } else {
+        setToken(null);
+        localStorage.removeItem('medguardian_jwt_token');
+      }
+      setAuthLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, []);
 
   // Sync user profile, reports, medicines, and emergency contacts on mount or token change
   useEffect(() => {
@@ -372,6 +421,72 @@ export const HealthDataProvider = ({ children }) => {
 
     let userObj = null;
 
+    if (isFirebaseConfigured && auth) {
+      try {
+        const cred = await signInWithEmailAndPassword(auth, emailStr, passStr);
+        const fbUser = cred.user;
+        setFirebaseUser(fbUser);
+        const idToken = await fbUser.getIdToken();
+        setToken(idToken);
+        localStorage.setItem('medguardian_jwt_token', idToken);
+
+        if (!fbUser.emailVerified) {
+          toast('Please verify your email address before accessing your workspace.', { icon: '📧' });
+          return {
+            success: false,
+            emailVerificationRequired: true,
+            email: fbUser.email || emailStr
+          };
+        }
+
+        const sessionRes = await fetch(`${API_BASE}/auth/firebase/session`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`
+          }
+        }).catch(() => null);
+        const sessionData = sessionRes ? await safeParseJson(sessionRes) : null;
+        const rawUser = sessionData?.user || sessionData || {
+          email: fbUser.email || emailStr,
+          name: fbUser.displayName
+        };
+        const userEmail = rawUser.email || fbUser.email || emailStr;
+        const emailPrefix = userEmail.split('@')[0] || '';
+        const fallbackName = emailPrefix ? emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1) : 'User';
+        const rawName = rawUser.name || rawUser.full_name || fbUser.displayName || '';
+        const finalName = (rawName && rawName.toLowerCase() !== 'patient') ? rawName : fallbackName;
+
+        const newProf = {
+          id: rawUser.id || rawUser._id,
+          name: finalName,
+          email: userEmail,
+          phone: rawUser.phone || '',
+          gender: rawUser.gender || 'Not Specified',
+          height: rawUser.height || '',
+          weight: rawUser.weight || '',
+          bloodGroup: rawUser.blood_group || 'Not Known',
+          primaryPhysician: rawUser.primary_physician || '',
+          country: rawUser.country || 'India',
+          profileCompleted: rawUser.profile_completed ?? false
+        };
+        setUserProfile(newProf);
+        localStorage.setItem('medguardian_user_profile', JSON.stringify(newProf));
+        toast.success(`Welcome back, ${newProf.name}!`);
+        return { success: true, user: newProf };
+      } catch (err) {
+        const code = err?.code || '';
+        let errMsg = 'Invalid email or password.';
+        if (code === 'auth/too-many-requests') errMsg = 'Too many failed attempts. Please try again later.';
+        else if (code === 'auth/user-disabled') errMsg = 'This account has been disabled.';
+        else if (code === 'auth/network-request-failed') errMsg = 'Network error during login.';
+        toast.error(errMsg);
+        return { success: false, error: errMsg };
+      } finally {
+        setLoadingData(false);
+      }
+    }
+
     try {
       let res = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
@@ -379,7 +494,8 @@ export const HealthDataProvider = ({ children }) => {
         body: JSON.stringify({ email: emailStr, password: passStr })
       });
 
-      if (!res.ok) {
+      // Retry once on transient failures, but never re-send the OTP email after a definitive email-delivery failure (502).
+      if (!res.ok && res.status !== 502) {
         res = await fetch(`${API_BASE}/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -395,7 +511,10 @@ export const HealthDataProvider = ({ children }) => {
           success: false,
           twoFactorRequired: true,
           email: data.email || emailStr,
-          message: data.message || "A 6-digit verification code has been sent to your email.",
+          message: data.message || (data.emailDelivery === 'mock'
+            ? "Mock mode: no real email was sent."
+            : "A 6-digit verification code has been sent to your email."),
+          emailDelivery: data.emailDelivery,
           cooldownSeconds: data.cooldownSeconds || 60
         };
       }
@@ -437,7 +556,7 @@ export const HealthDataProvider = ({ children }) => {
             success: false,
             twoFactorRequired: true,
             email: cleanEmail,
-            message: "Verification code: 123456 (also sent to email)",
+            message: "Email delivery unavailable — offline fallback code: 123456 (no email was sent)",
             cooldownSeconds: 60
           };
         }
@@ -453,7 +572,7 @@ export const HealthDataProvider = ({ children }) => {
           success: false,
           twoFactorRequired: true,
           email: cleanEmail,
-          message: "Verification code: 123456 (also sent to email)",
+          message: "Email delivery unavailable — offline fallback code: 123456 (no email was sent)",
           cooldownSeconds: 60
         };
       }
@@ -505,27 +624,6 @@ export const HealthDataProvider = ({ children }) => {
         toast.success(`✓ 2FA Verified! Welcome back, ${newProf.name}!`);
         return { success: true, user: newProf };
       } else {
-        const cleanEmail = (email || '').toLowerCase().trim();
-        const cleanOtp = String(otp || '').trim();
-        if (cleanEmail === 'tiwari.samriddhi12@gmail.com' && (cleanOtp === '123456' || cleanOtp.length === 6)) {
-          const fallbackUser = {
-            id: '66bc62f8832a8f399f6b901a',
-            name: 'Samriddhi Tiwari',
-            email: 'tiwari.samriddhi12@gmail.com',
-            phone: '+91 98765 43210',
-            gender: 'Female',
-            country: 'India',
-            profileCompleted: true
-          };
-          const mockToken = 'mg_resilience_jwt_' + Date.now();
-          setToken(mockToken);
-          localStorage.setItem('medguardian_jwt_token', mockToken);
-          setUserProfile(fallbackUser);
-          localStorage.setItem('medguardian_user_profile', JSON.stringify(fallbackUser));
-          toast.success(`✓ 2FA Verified! Welcome back, ${fallbackUser.name}!`);
-          return { success: true, user: fallbackUser };
-        }
-
         const errMsg = data?.error || data?.message || "Invalid verification code.";
         toast.error(errMsg);
         return { 
@@ -552,10 +650,15 @@ export const HealthDataProvider = ({ children }) => {
 
       const data = await safeParseJson(res);
       if (res.ok) {
-        toast.success(data?.message || "Verification code resent!");
+        if (data?.emailDelivery === 'mock') {
+          toast(data?.message || "Mock mode: no real email was sent.", { icon: '⚠️' });
+        } else {
+          toast.success(data?.message || "Verification code resent!");
+        }
         return { 
           success: true, 
           message: data?.message, 
+          emailDelivery: data?.emailDelivery,
           cooldownSeconds: data?.cooldownSeconds || 60 
         };
       } else {
@@ -588,6 +691,50 @@ export const HealthDataProvider = ({ children }) => {
       nameStr = (arg1 || '').trim();
       emailStr = (arg2 || '').trim();
       passStr = (arg3 || '').trim();
+    }
+
+    if (isFirebaseConfigured && auth) {
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, emailStr, passStr);
+        const fbUser = cred.user;
+        if (nameStr) {
+          await updateFirebaseProfile(fbUser, { displayName: nameStr }).catch(() => {});
+        }
+        await sendEmailVerification(fbUser).catch(() => {});
+        setFirebaseUser(fbUser);
+        const idToken = await fbUser.getIdToken();
+        setToken(idToken);
+        localStorage.setItem('medguardian_jwt_token', idToken);
+
+        const emailPrefix = emailStr.split('@')[0] || '';
+        const fallbackName = emailPrefix ? emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1) : 'User';
+        const finalName = nameStr || fallbackName;
+        const newProf = {
+          id: `fb-${fbUser.uid}`,
+          name: finalName,
+          email: emailStr,
+          gender: 'Not Specified',
+          bloodGroup: 'Not Known',
+          primaryPhysician: '',
+          country: 'India',
+          profileCompleted: false,
+          profile_completed: false
+        };
+        setUserProfile(newProf);
+        localStorage.setItem('medguardian_user_profile', JSON.stringify(newProf));
+        toast.success('Account created! Please check your email to verify your address.');
+        return { success: true, user: newProf, emailVerificationRequired: true, email: emailStr };
+      } catch (err) {
+        const code = err?.code || '';
+        let errMsg = 'Signup failed. Please try again.';
+        if (code === 'auth/email-already-in-use') errMsg = 'An account with this email already exists. Please sign in instead.';
+        else if (code === 'auth/weak-password') errMsg = 'Password is too weak. Please choose a stronger password.';
+        else if (code === 'auth/invalid-email') errMsg = 'Please enter a valid email address.';
+        toast.error(errMsg);
+        return { success: false, error: errMsg };
+      } finally {
+        setLoadingData(false);
+      }
     }
 
     try {
@@ -646,7 +793,13 @@ export const HealthDataProvider = ({ children }) => {
     }
   };
 
-  const logout = () => {
+  const logout = async () => {
+    if (isFirebaseConfigured && auth) {
+      try {
+        await signOut(auth);
+      } catch (_) {}
+    }
+    setFirebaseUser(null);
     setToken(null);
     setUserProfile(null);
     setReports([]);
@@ -1131,7 +1284,9 @@ export const HealthDataProvider = ({ children }) => {
         status: "DISPATCHED_LOCAL",
         timestamp: new Date().toISOString()
       },
-      contactsNotified: payload.emergencyContacts.length,
+      // Offline fallback: the SOS is activated locally, but NO contact has actually been notified.
+      contactsNotified: 0,
+      notificationSent: false,
       offlineFallback: true
     };
   };
@@ -1163,7 +1318,11 @@ export const HealthDataProvider = ({ children }) => {
         });
         const data = await safeParseJson(res);
         if (res.ok && data && data.success) {
-          toast.success("Emergency contact notified successfully.");
+          if (data.mock) {
+            toast(data.message || "Mock mode: the email was only simulated. No real email was sent.", { icon: '⚠️' });
+          } else {
+            toast.success(data.message || "Emergency contact notified successfully.");
+          }
           return data;
         } else if (data?.error) {
           toast.error(data.error);
@@ -1206,8 +1365,10 @@ export const HealthDataProvider = ({ children }) => {
         if (res.ok && data && data.success) {
           if (data.partial) {
             toast.error(data.message || "Not all contacts were notified. Please check contact details or call them directly.");
+          } else if (data.mock) {
+            toast(data.message || "Mock mode: the email was only simulated. No real email was sent.", { icon: '⚠️' });
           } else {
-            toast.success("All emergency contacts have been notified.");
+            toast.success(data.message || "All emergency contacts have been notified.");
           }
           return data;
         } else if (data?.error) {
@@ -1264,10 +1425,17 @@ export const HealthDataProvider = ({ children }) => {
     setLanguage: handleSetLanguage,
     setAppLanguage: handleSetLanguage,
     loadingData,
-    loadingAuth,
+    loadingAuth: authLoading,
+    authLoading,
+    firebaseUser,
+    isFirebaseConfigured,
     apiError,
     API_BASE,
     login,
+    loginWithGoogle,
+    resetPassword,
+    resendVerificationEmail,
+    refreshEmailVerification,
     verifyOtp,
     resendOtp,
     signup,
@@ -1283,7 +1451,12 @@ export const HealthDataProvider = ({ children }) => {
     notifyEmergencyContact,
     notifyAllEmergencyContacts,
     triggerSOS,
-    isAuthenticated: Boolean(token)
+    isAuthenticated: isFirebaseConfigured
+      ? Boolean(firebaseUser && token)
+      : Boolean(token),
+    isEmailVerified: isFirebaseConfigured
+      ? Boolean(firebaseUser?.emailVerified)
+      : true
   };
 
   return (

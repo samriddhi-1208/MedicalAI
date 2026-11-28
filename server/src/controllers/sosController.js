@@ -4,6 +4,38 @@ const EmergencyContact = require('../models/EmergencyContact');
 const User = require('../models/User');
 const sosAlertService = require('../services/sosAlertService');
 
+const MOCK_NOTICE = "Mock mode: the emergency email was only simulated. NO real email was sent to your contact(s).";
+
+// Maps an internal dispatch summary to a safe, user-facing failure message (no SMTP details).
+function describeFailure(dispatchRes) {
+  const codes = (dispatchRes?.results || []).map(r => r.code).filter(Boolean);
+  if (dispatchRes?.delivery === 'none') return "No emergency contacts found to notify.";
+  if (codes.length > 0 && codes.every(c => c === 'NO_CONTACT_EMAIL')) {
+    return "This contact has no email address saved, so an email alert could not be sent. Please add an email or call them directly.";
+  }
+  if (codes.includes('SMTP_NOT_CONFIGURED')) {
+    return "Email delivery is not configured on the server. Please call your emergency contact directly.";
+  }
+  return "Email delivery failed. Unable to notify contact. Please try again or contact them directly.";
+}
+
+// Removes anything sensitive (addresses, raw errors) before returning dispatch details to the client.
+function sanitizeDispatch(dispatchRes) {
+  return {
+    delivery: dispatchRes.delivery,
+    contactsNotified: dispatchRes.contactsNotified,
+    simulatedCount: dispatchRes.mockCount,
+    failedCount: dispatchRes.failedCount,
+    results: (dispatchRes.results || []).map(r => ({
+      contactId: r.contactId,
+      contactName: r.contactName,
+      sent: !!r.sent,
+      mock: !!r.mock,
+      code: r.code
+    }))
+  };
+}
+
 // Helper to safely find user from req with strict authentication (NO cross-user fallback)
 async function getUserFromReq(req) {
   const userId = req.user?.id;
@@ -83,9 +115,22 @@ exports.triggerSOS = async (req, res, next) => {
       };
     }
 
-    await sosAlertService.dispatchSOSAlert(user, contacts, { ...req.body, latitude: Number(latitude), longitude: Number(longitude) });
+    const dispatchRes = await sosAlertService.dispatchSOSAlert(user, contacts, { ...req.body, latitude: Number(latitude), longitude: Number(longitude) });
 
-    res.status(201).json({ success: true, sos: sosRecord, contactsNotified: contacts.length, isPublicEmergency });
+    // The SOS event itself is always recorded (the emergency flow is never blocked by email problems),
+    // but the notification outcome is reported truthfully.
+    res.status(201).json({
+      success: true,
+      sos: sosRecord,
+      contactsNotified: dispatchRes.contactsNotified,
+      notification: {
+        delivery: dispatchRes.delivery,
+        sent: dispatchRes.contactsNotified,
+        simulated: dispatchRes.mockCount,
+        failed: dispatchRes.failedCount
+      },
+      isPublicEmergency
+    });
   } catch (error) {
     next(error);
   }
@@ -207,7 +252,8 @@ exports.notifyContact = async (req, res, next) => {
       contact = await EmergencyContact.findOne({ ...query, user_id: user._id });
     }
 
-    if (!contact && req.body?.contact) {
+    const dbConnected = mongoose.connection && mongoose.connection.readyState === 1;
+    if (!contact && !dbConnected && req.body?.contact) {
       const c = req.body.contact;
       if (String(c.id || c._id) === String(id) || !id) {
         contact = c;
@@ -227,16 +273,29 @@ exports.notifyContact = async (req, res, next) => {
       longitude
     });
 
-    if (!dispatchRes.success && dispatchRes.failedCount > 0) {
+    if (dispatchRes.delivery === 'failed' || dispatchRes.delivery === 'none') {
       return res.status(502).json({
         success: false,
-        error: "Unable to notify contact. Please try again or contact them directly.",
-        details: dispatchRes
+        delivery: 'failed',
+        error: describeFailure(dispatchRes) || "Unable to notify contact. Please try again or contact them directly.",
+        details: sanitizeDispatch(dispatchRes)
+      });
+    }
+
+    if (dispatchRes.delivery === 'mock') {
+      return res.json({
+        success: true,
+        mock: true,
+        delivery: 'mock',
+        message: MOCK_NOTICE,
+        contact: { id: contact.id || contact._id, name: contact.name, phone: contact.phone }
       });
     }
 
     return res.json({
       success: true,
+      mock: false,
+      delivery: 'sent',
       message: "Emergency contact notified successfully.",
       contact: {
         id: contact.id || contact._id,
@@ -261,7 +320,7 @@ exports.notifyAllContacts = async (req, res, next) => {
       contacts = await EmergencyContact.find({ user_id: user._id });
     }
 
-    if (contacts.length === 0 && Array.isArray(req.body?.contacts) && req.body.contacts.length > 0) {
+    if (contacts.length === 0 && !(mongoose.connection && mongoose.connection.readyState === 1) && Array.isArray(req.body?.contacts) && req.body.contacts.length > 0) {
       contacts = req.body.contacts;
     }
 
@@ -278,26 +337,42 @@ exports.notifyAllContacts = async (req, res, next) => {
       longitude
     });
 
-    if (!dispatchRes.success && dispatchRes.contactsNotified === 0) {
+    if (dispatchRes.delivery === 'failed' || dispatchRes.delivery === 'none') {
       return res.status(502).json({
         success: false,
-        error: "Unable to notify contact. Please try again or contact them directly.",
-        details: dispatchRes
+        delivery: 'failed',
+        error: describeFailure(dispatchRes) || "Unable to notify contact. Please try again or contact them directly.",
+        details: sanitizeDispatch(dispatchRes)
       });
     }
 
-    if (dispatchRes.failedCount > 0) {
+    if (dispatchRes.delivery === 'mock') {
+      return res.json({
+        success: true,
+        mock: true,
+        delivery: 'mock',
+        message: MOCK_NOTICE,
+        simulatedCount: dispatchRes.mockCount
+      });
+    }
+
+    if (dispatchRes.delivery === 'partial') {
+      const unreached = dispatchRes.failedCount;
       return res.json({
         success: true,
         partial: true,
-        message: `Notified ${dispatchRes.contactsNotified} contact(s), but ${dispatchRes.failedCount} contact(s) could not be reached.`,
+        delivery: 'partial',
+        message: `Notified ${dispatchRes.contactsNotified} contact(s), but ${unreached} contact(s) could not be reached${dispatchRes.mockCount ? ` (and ${dispatchRes.mockCount} were only simulated in mock mode)` : ''}.`,
         contactsNotified: dispatchRes.contactsNotified,
-        failedCount: dispatchRes.failedCount
+        failedCount: unreached,
+        simulatedCount: dispatchRes.mockCount
       });
     }
 
     return res.json({
       success: true,
+      mock: false,
+      delivery: 'sent',
       message: "All emergency contacts have been notified.",
       contactsNotified: dispatchRes.contactsNotified
     });

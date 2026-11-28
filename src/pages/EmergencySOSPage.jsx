@@ -105,7 +105,7 @@ export const EmergencySOSPage = () => {
     try {
       const res = await notifyEmergencyContact(contactToNotify.id || contactToNotify._id, userCoords);
       if (res && res.success) {
-        toast.success("Emergency contact notified successfully.");
+        // The context already shows the accurate toast for each outcome (sent / mock-simulated / failed).
       } else {
         toast.error(res?.error || "Unable to notify contact. Please try again or contact them directly.");
       }
@@ -124,8 +124,6 @@ export const EmergencySOSPage = () => {
       if (res && res.success) {
         if (res.partial) {
           toast.error(res.message || "Not all contacts were notified.");
-        } else {
-          toast.success("All emergency contacts have been notified.");
         }
       } else {
         toast.error(res?.error || "Unable to notify contact. Please try again or contact them directly.");

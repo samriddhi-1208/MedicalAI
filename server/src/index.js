@@ -25,6 +25,21 @@ const startServer = () => {
     console.warn('MongoDB Atlas connection note on startup:', err.message || err);
   });
 
+  // 3. Verify SMTP in the background. This NEVER blocks or crashes startup; failures only log a safe warning.
+  try {
+    require('./services/emailService').verifyTransporter().then((result) => {
+      if (result.ok) {
+        console.log('[EMAIL SERVICE] SMTP verified: connection and authentication OK.');
+      } else {
+        console.warn(`[EMAIL SERVICE] SMTP not verified (mode: ${result.mode}, code: ${result.code}): ${result.message}`);
+      }
+    }).catch((err) => {
+      console.warn('[EMAIL SERVICE] SMTP verification could not run:', err && err.code ? err.code : 'UNKNOWN');
+    });
+  } catch (err) {
+    console.warn('[EMAIL SERVICE] SMTP verification could not start.');
+  }
+
   return server;
 };
 

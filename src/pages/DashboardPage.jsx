@@ -105,10 +105,18 @@ export const DashboardPage = () => {
       const coords = await getAvailableCoords();
       const res = await notifyEmergencyContact(contactToNotify.id || contactToNotify._id, coords);
       if (res && res.success) {
-        setNotificationStatus({
-          type: 'success',
-          message: 'Emergency contact notified successfully.'
-        });
+        if (res.mock) {
+          // Simulated only — shown with the existing warning style, never as a success
+          setNotificationStatus({
+            type: 'partial',
+            message: res.message || 'Mock mode: the email was only simulated. No real email was sent.'
+          });
+        } else {
+          setNotificationStatus({
+            type: 'success',
+            message: res.message || 'Emergency contact notified successfully.'
+          });
+        }
       } else {
         setNotificationStatus({
           type: 'error',
@@ -133,15 +141,15 @@ export const DashboardPage = () => {
       const coords = await getAvailableCoords();
       const res = await notifyAllEmergencyContacts(coords);
       if (res && res.success) {
-        if (res.partial) {
+        if (res.partial || res.mock) {
           setNotificationStatus({
             type: 'partial',
-            message: res.message || 'Not all contacts were notified.'
+            message: res.message || (res.mock ? 'Mock mode: the email was only simulated. No real email was sent.' : 'Not all contacts were notified.')
           });
         } else {
           setNotificationStatus({
             type: 'success',
-            message: 'All emergency contacts have been notified.'
+            message: res.message || 'All emergency contacts have been notified.'
           });
         }
       } else {

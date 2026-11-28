@@ -4,9 +4,20 @@
  */
 
 import { API_BASE } from '../constants/apiEndpoints';
+import { auth } from '../firebase/firebaseConfig';
 
 export async function apiRequest(endpoint, options = {}) {
-  const token = localStorage.getItem('medguardian_jwt_token') || localStorage.getItem('medguardian_token');
+  let token = null;
+  if (auth && auth.currentUser) {
+    try {
+      token = await auth.currentUser.getIdToken();
+    } catch (_) {
+      token = null;
+    }
+  }
+  if (!token) {
+    token = localStorage.getItem('medguardian_jwt_token') || localStorage.getItem('medguardian_token');
+  }
   
   const headers = {
     ...options.headers

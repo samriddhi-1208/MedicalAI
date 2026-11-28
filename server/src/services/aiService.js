@@ -341,6 +341,32 @@ function universalClinicalExtractor(textStr, fileName) {
     }
   });
 
+  // Also extract structured medication reminder / schedule rows (e.g. "Morning  Sample Medicine A  8:00 AM")
+  const reminderRowRegex = /\b(Morning|Afternoon|Evening|Night|Bedtime)\b[\s|:-]+([A-Za-z][A-Za-z0-9\s\-]{2,40}?)\s+(\d{1,2}:\d{2}\s*(?:AM|PM))/gi;
+  let rowMatch;
+  while ((rowMatch = reminderRowRegex.exec(rawText)) !== null) {
+    const slot = rowMatch[1];
+    const medName = rowMatch[2].trim();
+    const timeStr = rowMatch[3].trim();
+    if (!medications.some(m => (m.medicineName || m.name || '').toLowerCase() === medName.toLowerCase())) {
+      medications.push({
+        name: medName,
+        medicineName: medName,
+        strength: 'As directed',
+        dose: '1 dose',
+        quantity: '1 dose',
+        frequency: `Once daily (${slot})`,
+        timing: timeStr,
+        mealRelation: 'As directed',
+        mealType: slot,
+        delayMinutes: 0,
+        duration: 'Ongoing',
+        durationDays: 30,
+        specialInstructions: `Extracted from ${slot} reminder schedule (${timeStr})`
+      });
+    }
+  }
+
   const hasData = labResults.length > 0 || vitals.length > 0 || medications.length > 0;
 
   const clinicalSummary = hasData
