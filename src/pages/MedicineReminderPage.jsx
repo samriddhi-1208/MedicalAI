@@ -524,32 +524,16 @@ export const MedicineReminderPage = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="med-form-group">
-              <label className="block font-bold text-[#0F172A] mb-1">Scheduled Time *</label>
-              <input
-                type="text"
-                required
-                value={formData.time}
-                onChange={(e) => setFormData({ ...formData, time: e.target.value, scheduled_time: e.target.value })}
-                placeholder="08:00 AM"
-                className="med-input"
-              />
-            </div>
-
-            <div className="med-form-group">
-              <label className="block font-bold text-[#0F172A] mb-1">Time Slot</label>
-              <select
-                value={formData.timeSlot}
-                onChange={(e) => setFormData({ ...formData, timeSlot: e.target.value })}
-                className="med-input"
-              >
-                <option value="Morning">Morning (08:00 AM)</option>
-                <option value="Afternoon">Afternoon (01:30 PM)</option>
-                <option value="Evening">Evening (07:00 PM)</option>
-                <option value="Night">Night (09:30 PM)</option>
-              </select>
-            </div>
+          <div className="med-form-group">
+            <label className="block font-bold text-[#0F172A] mb-1">Scheduled Time *</label>
+            <input
+              type="text"
+              required
+              value={formData.time}
+              onChange={(e) => setFormData({ ...formData, time: e.target.value, scheduled_time: e.target.value })}
+              placeholder="08:00 AM"
+              className="med-input"
+            />
           </div>
 
           <div className="grid grid-cols-3 gap-3">
