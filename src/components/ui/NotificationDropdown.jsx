@@ -50,10 +50,10 @@ export const NotificationDropdown = () => {
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-3 w-80 sm:w-96 glass-panel bg-slate-900/95 border border-slate-800 rounded-2xl shadow-2xl z-50 overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-800">
+        <div className="absolute right-0 mt-3 w-80 sm:w-96 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl shadow-2xl z-50 overflow-hidden">
+          <div className="flex items-center justify-between px-4 py-3.5 border-b border-[var(--border-color)]">
             <div className="flex items-center gap-2">
-              <h4 className="text-sm font-semibold text-slate-100 font-heading">Notifications</h4>
+              <h4 className="text-sm font-semibold text-[var(--text-main)] font-heading">Notifications</h4>
               {unreadCount > 0 && (
                 <span className="px-2 py-0.5 text-xs font-bold bg-cyan-500/20 text-cyan-400 rounded-full border border-cyan-500/30">
                   {unreadCount} new
