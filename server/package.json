@@ -8,10 +8,11 @@
     "dev": "node src/index.js",
     "build": "echo 'Backend build complete'",
     "seed": "node src/seed/seedData.js",
-    "test": "node test-2fa-verification.js && node test-email-service.js && node test-firebase-auth.js",
+    "test": "node test-2fa-verification.js && node test-email-service.js && node test-firebase-auth.js && node test-fcm-notifications.js",
     "test:2fa": "node test-2fa-verification.js",
     "test:email": "node test-email-service.js",
     "test:firebase": "node test-firebase-auth.js",
+    "test:fcm": "node test-fcm-notifications.js",
     "test:email:live": "node test-email-live.js"
   },
   "dependencies": {

@@ -36,8 +36,20 @@ export const MedicineReminderPage = () => {
     updateMedicine,
     deleteMedicine, 
     toggleMedicinePause,
-    toggleMedicineTaken 
+    toggleMedicineTaken,
+    handleNotificationMedAction
   } = useHealthData();
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const medId = params.get('medId');
+    const action = params.get('action');
+    if (medId && (action === 'taken' || action === 'skipped') && typeof handleNotificationMedAction === 'function') {
+      handleNotificationMedAction(medId, action).finally(() => {
+        navigate('/app/medicines', { replace: true });
+      });
+    }
+  }, [handleNotificationMedAction, navigate]);
 
   const t = (key) => getTranslation(language, key);
 

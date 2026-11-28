@@ -53,6 +53,11 @@ const getAuth = () => {
   return a ? admin.auth(a) : null;
 };
 
+const getMessaging = () => {
+  const a = getApp();
+  return a ? admin.messaging(a) : null;
+};
+
 const verifyIdToken = async (idToken, checkRevoked = true) => {
   const auth = getAuth();
   if (!auth) {
@@ -61,4 +66,4 @@ const verifyIdToken = async (idToken, checkRevoked = true) => {
   return auth.verifyIdToken(idToken, checkRevoked);
 };
 
-module.exports = { isConfigured, getApp, getAuth, verifyIdToken };
+module.exports = { isConfigured, getApp, getAuth, getMessaging, verifyIdToken };

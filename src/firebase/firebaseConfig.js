@@ -12,6 +12,7 @@ import {
   setPersistence,
   browserLocalPersistence
 } from 'firebase/auth';
+import { getMessaging, isSupported } from 'firebase/messaging';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
@@ -41,4 +42,14 @@ if (isFirebaseConfigured) {
   googleProvider.setCustomParameters({ prompt: 'select_account' });
 }
 
-export { app, auth, googleProvider };
+const getMessagingInstance = async () => {
+  if (!app) return null;
+  try {
+    const supported = await isSupported();
+    return supported ? getMessaging(app) : null;
+  } catch (_) {
+    return null;
+  }
+};
+
+export { app, auth, googleProvider, getMessagingInstance };

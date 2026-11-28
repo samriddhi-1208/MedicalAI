@@ -29,7 +29,16 @@ import { Modal } from '../components/ui/Modal';
 
 export const SettingsPage = () => {
   const navigate = useNavigate();
-  const { userProfile, language, setLanguage } = useHealthData();
+  const {
+    userProfile,
+    language,
+    setLanguage,
+    enablePushNotifications,
+    disablePushNotifications,
+    getNotificationPermissionStatus
+  } = useHealthData();
+  const [pushLoading, setPushLoading] = useState(false);
+  const [pushStatus, setPushStatus] = useState(() => getNotificationPermissionStatus?.() || 'default');
   const [activeTab, setActiveTab] = useState('account'); // 'account' | 'notifications' | 'appearance' | 'privacy' | 'ai' | 'data' | 'help' | 'about'
 
   const t = (key) => getTranslation(language, key);
@@ -268,6 +277,52 @@ export const SettingsPage = () => {
                 </div>
 
                 <div className="space-y-4 text-xs">
+                  <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 dark:bg-[#151824] border border-slate-200 dark:border-slate-800">
+                    <div>
+                      <h4 className="font-extrabold text-sm text-[#0F172A] dark:text-[#F5F7FA]">Browser Push Notifications (FCM)</h4>
+                      <p className="text-slate-500 dark:text-[#C8D0E0] font-normal text-xs">
+                        {pushStatus === 'granted'
+                          ? 'Enabled — you will receive scheduled medication reminders on this device.'
+                          : pushStatus === 'denied'
+                          ? 'Permission denied in browser settings. Allow notifications to enable.'
+                          : 'Enable push notifications to receive medication reminders even when the tab is in the background.'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {pushStatus === 'granted' ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={pushLoading}
+                          onClick={async () => {
+                            setPushLoading(true);
+                            await disablePushNotifications();
+                            setPushStatus('default');
+                            setPushLoading(false);
+                          }}
+                          className="rounded-xl text-xs font-semibold cursor-pointer"
+                        >
+                          {pushLoading ? 'Updating...' : 'Disable'}
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={pushLoading || pushStatus === 'unsupported'}
+                          onClick={async () => {
+                            setPushLoading(true);
+                            const res = await enablePushNotifications();
+                            setPushStatus(getNotificationPermissionStatus?.() || (res.success ? 'granted' : 'default'));
+                            setPushLoading(false);
+                          }}
+                          className="rounded-xl text-xs font-semibold cursor-pointer"
+                        >
+                          {pushLoading ? 'Enabling...' : 'Enable Notifications'}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 dark:bg-[#151824] border border-slate-200 dark:border-slate-800">
                     <div>
                       <h4 className="font-extrabold text-sm text-[#0F172A] dark:text-[#F5F7FA]">Medication Reminders</h4>

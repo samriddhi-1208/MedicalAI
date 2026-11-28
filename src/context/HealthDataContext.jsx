@@ -11,6 +11,12 @@ import {
   signOut
 } from 'firebase/auth';
 import { auth, googleProvider, isFirebaseConfigured } from '../firebase/firebaseConfig';
+import {
+  requestAndRegisterFcmToken,
+  deactivateFcmToken,
+  listenForegroundMessages,
+  getNotificationPermissionStatus
+} from '../firebase/fcmClient';
 
 const HealthDataContext = createContext(null);
 
@@ -122,6 +128,73 @@ export const HealthDataProvider = ({ children }) => {
       console.warn("[API] JSON parse warning:", e);
       return null;
     }
+  };
+
+  // Listen for foreground FCM push notifications when signed in
+  useEffect(() => {
+    if (!token || !isFirebaseConfigured) return;
+    let unsubscribe = () => {};
+    listenForegroundMessages((payload) => {
+      const title = payload?.notification?.title || 'Medication Reminder';
+      const body = payload?.notification?.body || "It's time for your scheduled medication.";
+      toast(`⏰ ${title}: ${body}`, { duration: 10000 });
+      setNotifications((prev) => [
+        {
+          id: `fcm-${Date.now()}`,
+          title,
+          message: body,
+          type: 'medicine',
+          unread: true,
+          timestamp: new Date().toISOString()
+        },
+        ...(Array.isArray(prev) ? prev : [])
+      ]);
+    }).then((unsub) => {
+      if (typeof unsub === 'function') unsubscribe = unsub;
+    });
+    return () => unsubscribe();
+  }, [token]);
+
+  const enablePushNotifications = async () => {
+    if (!token) {
+      toast.error('Please sign in to enable push notifications.');
+      return { success: false, error: 'Authentication required.' };
+    }
+    const res = await requestAndRegisterFcmToken(API_BASE, getAuthHeaders);
+    if (res.success) {
+      toast.success('Push notifications enabled for this device.');
+    } else if (res.error) {
+      toast.error(res.error);
+    }
+    return res;
+  };
+
+  const disablePushNotifications = async () => {
+    await deactivateFcmToken(API_BASE, getAuthHeaders);
+    toast.success('Push notifications disabled for this device.');
+    return { success: true };
+  };
+
+  const handleNotificationMedAction = async (medicineId, action) => {
+    if (!token || !medicineId || !['taken', 'skipped'].includes(action)) return { success: false };
+    try {
+      const res = await fetch(`${API_BASE}/notifications/fcm/action`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ medicineId, action })
+      });
+      const data = await safeParseJson(res);
+      if (res.ok && data?.success) {
+        if (action === 'taken') {
+          setMedicines((prev) =>
+            prev.map((m) => (String(m.id || m._id) === String(medicineId) ? { ...m, taken: true, is_taken: true } : m))
+          );
+        }
+        toast.success(action === 'taken' ? 'Medication marked as Taken.' : 'Medication marked as Skipped.');
+        return data;
+      }
+    } catch (_) {}
+    return { success: false };
   };
 
   // Unlock Web Audio API on first user interaction so scheduled reminder chimes are not blocked by browser autoplay policy
@@ -1682,6 +1755,10 @@ export const HealthDataProvider = ({ children }) => {
     deleteEmergencyContact,
     notifyEmergencyContact,
     notifyAllEmergencyContacts,
+    enablePushNotifications,
+    disablePushNotifications,
+    getNotificationPermissionStatus,
+    handleNotificationMedAction,
     triggerSOS,
     isAuthenticated: isFirebaseConfigured
       ? Boolean(firebaseUser && token)

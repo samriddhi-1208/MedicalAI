@@ -40,6 +40,11 @@ const startServer = () => {
     console.warn('[EMAIL SERVICE] SMTP verification could not start.');
   }
 
+  // 4. Start backend medication reminder scheduler (FCM push notifications)
+  if (process.env.NODE_ENV !== 'test') {
+    require('./services/reminderSchedulerService').start();
+  }
+
   return server;
 };
 

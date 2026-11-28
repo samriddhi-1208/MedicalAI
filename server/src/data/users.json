@@ -65,5 +65,45 @@
     "name": "Priya Patel",
     "profile_completed": false,
     "created_at": "2026-11-28T07:49:47.802Z"
+  },
+  {
+    "_id": "u-1795855246685",
+    "id": "u-1795855246685",
+    "email": "patient_1795855246582@example.com",
+    "password_hash": "$2a$10$04C8FCrss64m9uVPbUPxu.SevmJsDx8N9xUFxLqcftFn8sL3vptkC",
+    "full_name": "Priya Patel",
+    "name": "Priya Patel",
+    "profile_completed": false,
+    "created_at": "2026-11-28T08:40:46.685Z"
+  },
+  {
+    "_id": "u-1795855248422",
+    "id": "u-1795855248422",
+    "email": "otp_1795855248348@example.com",
+    "password_hash": "$2a$10$YBF9TdbYWfWvAI7pUHx9tuVwXVDzZOcFD166qbQxEEVGi.hy2qfDe",
+    "full_name": "Priya Patel",
+    "name": "Priya Patel",
+    "profile_completed": false,
+    "created_at": "2026-11-28T08:40:48.422Z"
+  },
+  {
+    "_id": "u-1795891678310",
+    "id": "u-1795891678310",
+    "email": "patient_1795891678168@example.com",
+    "password_hash": "$2a$10$36XydBbLQenmDTBB87QlZ.vzZHex02d8VneDxbGQbrlP1T0KVuk4S",
+    "full_name": "Priya Patel",
+    "name": "Priya Patel",
+    "profile_completed": false,
+    "created_at": "2026-11-28T18:47:58.310Z"
+  },
+  {
+    "_id": "u-1795891680875",
+    "id": "u-1795891680875",
+    "email": "otp_1795891680774@example.com",
+    "password_hash": "$2a$10$iRlxVwYmGP/Z3qBFp0C07Oj2PrLLrg7AxAUdZWzu6CCQ9wVqSDtl2",
+    "full_name": "Priya Patel",
+    "name": "Priya Patel",
+    "profile_completed": false,
+    "created_at": "2026-11-28T18:48:00.875Z"
   }
 ]
