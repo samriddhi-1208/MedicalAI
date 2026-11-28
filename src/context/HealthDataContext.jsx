@@ -124,6 +124,24 @@ export const HealthDataProvider = ({ children }) => {
     }
   };
 
+  // Unlock Web Audio API on first user interaction so scheduled reminder chimes are not blocked by browser autoplay policy
+  useEffect(() => {
+    const unlock = () => {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!window.__mgAudioCtx) window.__mgAudioCtx = new AudioCtx();
+        if (window.__mgAudioCtx.state === 'suspended') window.__mgAudioCtx.resume().catch(() => {});
+      } catch (_) {}
+    };
+    window.addEventListener('click', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('click', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
   // Real-time medication reminder scheduler: checks every 15s and fires toast + browser Notification at the user's scheduled time
   useEffect(() => {
     if (!medicines || medicines.length === 0) return;
@@ -170,7 +188,8 @@ export const HealthDataProvider = ({ children }) => {
         try {
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           if (AudioCtx) {
-            const ctx = new AudioCtx();
+            const ctx = window.__mgAudioCtx || (window.__mgAudioCtx = new AudioCtx());
+            if (ctx.state === 'suspended') ctx.resume().catch(() => {});
             const playNote = (freq, startOffset, duration) => {
               const osc = ctx.createOscillator();
               const gain = ctx.createGain();
