@@ -35,7 +35,9 @@ export const SettingsPage = () => {
     setLanguage,
     enablePushNotifications,
     disablePushNotifications,
-    getNotificationPermissionStatus
+    getNotificationPermissionStatus,
+    subscription,
+    isPremium
   } = useHealthData();
   const [pushLoading, setPushLoading] = useState(false);
   const [pushStatus, setPushStatus] = useState(() => getNotificationPermissionStatus?.() || 'default');
@@ -277,6 +279,22 @@ export const SettingsPage = () => {
                 </div>
 
                 <div className="space-y-4 text-xs">
+                  <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 dark:bg-[#151824] border border-slate-200 dark:border-slate-800">
+                    <div>
+                      <h4 className="font-extrabold text-sm text-[#0F172A] dark:text-[#F5F7FA]">
+                        Subscription Plan: {isPremium ? 'Premium' : 'Free (₹0)'}
+                      </h4>
+                      <p className="text-slate-500 dark:text-[#C8D0E0] font-normal text-xs">
+                        Storage: {((subscription?.usage?.storageUsedBytes || 0) / (1024 * 1024)).toFixed(2)} MB / {subscription?.limits?.storageMb || 25} MB
+                      </p>
+                    </div>
+                    <Link to="/app/upgrade">
+                      <Button variant="outline" size="sm" className="rounded-xl text-xs font-semibold cursor-pointer">
+                        {isPremium ? 'Manage Plan' : 'View Plans'}
+                      </Button>
+                    </Link>
+                  </div>
+
                   <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 dark:bg-[#151824] border border-slate-200 dark:border-slate-800">
                     <div>
                       <h4 className="font-extrabold text-sm text-[#0F172A] dark:text-[#F5F7FA]">Browser Push Notifications (FCM)</h4>

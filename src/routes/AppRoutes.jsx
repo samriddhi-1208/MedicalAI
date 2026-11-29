@@ -17,6 +17,8 @@ import { MedicineReminderPage } from '../pages/MedicineReminderPage';
 import { EmergencySOSPage } from '../pages/EmergencySOSPage';
 import { ProfilePage } from '../pages/ProfilePage';
 import { SettingsPage } from '../pages/SettingsPage';
+import { UpgradePage } from '../pages/UpgradePage';
+import { PremiumInsightsPage } from '../pages/PremiumInsightsPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 
 import { ProtectedRoute } from '../components/shared/ProtectedRoute';
@@ -62,6 +64,8 @@ export const AppRoutes = () => {
         <Route path="sos" element={<EmergencySOSPage />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="upgrade" element={<UpgradePage />} />
+        <Route path="premium" element={<PremiumInsightsPage />} />
       </Route>
 
       {/* 404 Fallback */}

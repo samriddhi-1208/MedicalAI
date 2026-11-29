@@ -10,11 +10,16 @@ const hospitalsRoutes = require('./routes/hospitalsRoutes');
 const vitalsRoutes = require('./routes/vitalsRoutes');
 const emailRoutes = require('./routes/emailRoutes');
 const notificationsRoutes = require('./routes/notificationsRoutes');
+const subscriptionRoutes = require('./routes/subscriptionRoutes');
+const premiumRoutes = require('./routes/premiumRoutes');
+const paymentsRoutes = require('./routes/paymentsRoutes');
 const errorHandler = require('./middlewares/errorHandler');
 
 const app = express();
 
 app.use(cors({ origin: '*' }));
+// Razorpay webhook requires raw body for HMAC signature verification
+app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
@@ -38,6 +43,9 @@ app.use('/api/hospitals', hospitalsRoutes);
 app.use('/api/vitals', vitalsRoutes);
 app.use('/api/email', emailRoutes);
 app.use('/api/notifications', notificationsRoutes);
+app.use('/api/subscription', subscriptionRoutes);
+app.use('/api/premium', premiumRoutes);
+app.use('/api/payments', paymentsRoutes);
 
 // Fallback API Routes (without /api prefix for 100% endpoint resilience)
 app.use('/auth', authRoutes);

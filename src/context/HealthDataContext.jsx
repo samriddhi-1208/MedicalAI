@@ -49,6 +49,13 @@ export const HealthDataProvider = ({ children }) => {
   const [token, setToken] = useState(() => localStorage.getItem('medguardian_jwt_token') || null);
   const [firebaseUser, setFirebaseUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(() => isFirebaseConfigured);
+  const [subscription, setSubscription] = useState({
+    plan: 'free',
+    isPremium: false,
+    status: 'active',
+    usage: { storageUsedBytes: 0, aiRequestsToday: 0 },
+    limits: { storageMb: 25, aiDailyRequests: 20 }
+  });
   const [userProfile, setUserProfile] = useState(() => {
     try {
       const saved = localStorage.getItem('medguardian_user_profile');
@@ -352,12 +359,18 @@ export const HealthDataProvider = ({ children }) => {
       setApiError(null);
 
       try {
-        const [meRes, reportsRes, medsRes, contactsRes] = await Promise.all([
+        const [meRes, reportsRes, medsRes, contactsRes, subRes] = await Promise.all([
           fetch(`${API_BASE}/auth/me`, { headers: getAuthHeaders() }).catch(() => null),
           fetch(`${API_BASE}/reports`, { headers: getAuthHeaders() }).catch(() => null),
           fetch(`${API_BASE}/medicines`, { headers: getAuthHeaders() }).catch(() => null),
-          fetch(`${API_BASE}/emergency/contacts`, { headers: getAuthHeaders() }).catch(() => null)
+          fetch(`${API_BASE}/emergency/contacts`, { headers: getAuthHeaders() }).catch(() => null),
+          fetch(`${API_BASE}/subscription/status`, { headers: getAuthHeaders() }).catch(() => null)
         ]);
+
+        if (subRes && subRes.ok) {
+          const subData = await safeParseJson(subRes);
+          if (subData && subData.plan) setSubscription(subData);
+        }
 
         if (meRes && meRes.ok) {
           const meData = await safeParseJson(meRes);
@@ -1759,6 +1772,8 @@ export const HealthDataProvider = ({ children }) => {
     disablePushNotifications,
     getNotificationPermissionStatus,
     handleNotificationMedAction,
+    subscription,
+    isPremium: Boolean(subscription?.isPremium),
     triggerSOS,
     isAuthenticated: isFirebaseConfigured
       ? Boolean(firebaseUser && token)

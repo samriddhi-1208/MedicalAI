@@ -281,6 +281,17 @@ exports.uploadReport = async (req, res, next) => {
     }
 
     const file = req.file || (req.files && req.files[0]);
+    if (file && req.user?.id) {
+      const { reserveStorageQuota } = require('../services/subscriptionService');
+      const quota = await reserveStorageQuota(req.user.id, file.size || 0);
+      if (!quota.allowed) {
+        return res.status(413).json({
+          error: `Storage limit (${quota.limitMb} MB on ${quota.plan} plan) reached. Upgrade to Premium for 500 MB storage.`,
+          code: 'STORAGE_QUOTA_EXCEEDED',
+          plan: quota.plan
+        });
+      }
+    }
     if (!file) {
       return res.status(400).json({ error: "No report file provided. Please upload a PDF, PNG, or JPG document." });
     }
@@ -560,7 +571,11 @@ exports.deleteReport = async (req, res, next) => {
 
     if (mongoose.connection && mongoose.connection.readyState === 1 && mongoose.Types.ObjectId.isValid(id)) {
       try {
-        await Report.findOneAndDelete({ _id: id, user_id: user._id });
+        const deletedDoc = await Report.findOneAndDelete({ _id: id, user_id: user._id });
+        if (deletedDoc && deletedDoc.file_size) {
+          const { trackStorageUsage } = require('../services/subscriptionService');
+          await trackStorageUsage(user._id, -Math.abs(Number(deletedDoc.file_size) || 0)).catch(() => {});
+        }
         await ReportValue.deleteMany({ report_id: id });
         await ReportSummary.deleteMany({ report_id: id });
       } catch (dbErr) {
